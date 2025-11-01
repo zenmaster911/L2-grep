@@ -4,8 +4,11 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -22,6 +25,10 @@ type flagset struct {
 	C bool
 }
 
+type ABCCheck struct {
+	mp map[int]struct{}
+}
+
 func main() {
 	fmt.Println("Please enter the source: s for stdin, f for the file")
 	var source string
@@ -31,6 +38,7 @@ func main() {
 	input := make([]string, 0)
 	reader = os.Stdin
 	var flags flagset
+	var mp ABCCheck
 
 	_, err := fmt.Scan(&source)
 	if err != nil {
@@ -90,7 +98,7 @@ func main() {
 			flags.grepFlags(flag)
 		}
 	}
-
+	fmt.Println(grepFunc(flags, input, referenceString, mp))
 }
 
 func (f *flagset) grepFlags(str string) {
@@ -100,9 +108,9 @@ func (f *flagset) grepFlags(str string) {
 			f.c = true
 		case 'i': // игнорировать регистр																					+
 			f.i = true
-		case 'n': // выводить номера строк
+		case 'n': // выводить номера строк																					+
 			f.n = true
-		case 'v': // выводить только те строки, которые не совпадают с шаблоном
+		case 'v': // выводить только те строки, которые не совпадают с шаблоном												+
 			f.v = true
 		case 'F': // полное совпадение																						+
 			f.F = true
@@ -120,7 +128,7 @@ func (f *flagset) grepFlags(str string) {
 	}
 }
 
-func grepFunc(f flagset, input []string, referenceString string) []string {
+func grepFunc(f flagset, input []string, referenceString string, mp ABCCheck) []string {
 	newSlc := make([]string, 0)
 	var searchFunc func(s string) bool
 	if !f.F {
@@ -138,69 +146,110 @@ func grepFunc(f flagset, input []string, referenceString string) []string {
 		searchFunc = func(s string) bool {
 			if f.i {
 				return strings.Contains(strings.ToLower(s), strings.ToLower(referenceString))
-				}else{
-					return strings.Contains(s, referenceString)
-				}
+			} else {
+				return strings.Contains(s, referenceString)
+			}
 		}
 	}
 	if f.c {
-		previousIndex := -f.N
 		cnt := 0
-		registeredStrings := make(map[int]struct{})
 		for i, v := range input {
-			if f.v{
-				if !searchFunc(v){
+			if f.v {
+				if !searchFunc(v) {
 					cnt++
 					continue
 				}
 				continue
-			} 
+			}
 			if searchFunc(v) {
 				switch {
 				case f.A:
-					if i-f.N<previousIndex&&i+f.N < len(input){
-						cnt+=i-previousIndex
-						previousIndex=i
-						}else if i-f.N<previousIndex&& i+f.N >= len(input){
-
-						}
-					if i+f.N < len(input) {
-						cnt+=f.N+1
-					}else{
-						cnt+= len(input)-i
-					}
+					mp.ACheck(input, i, f)
 				case f.B:
-					if i-f.N >= 0 {
-						cnt+=f.N+1
-					}else{
-						cnt+=i+1
-					}
-					case f.C:
-						if i-f.N >= 0 && i+f.N < len(input) {
-							cnt+=f.N*2+1
-						}else if i-f.N < 0 && i+f.N < len(input) {
-							cnt+=i+f.N+1
-						}else if i-f.N >= 0 && i+f.N >= len(input) {
-							cnt+=len(input)-i+f.N
-						}else{
-							cnt= len(input)
-							break
-							
-						}
-					}
+					mp.BCheck(input, i, f)
+				case f.C:
+					mp.CCheck(input, i, f)
 				}
 			}
-			newSlc = append(newSlc, string(cnt))
-			return newSlc
 		}
+		cnt += len(mp.mp)
+		newSlc = append(newSlc, strconv.Itoa(cnt))
+		return newSlc
 	}
-	if f.v {
+
+	if f.n {
 		for i, v := range input {
-
+			if f.v {
+				if !searchFunc(v) {
+					newSlc = append(newSlc, strconv.Itoa(i))
+					continue
+				}
+				continue
+			}
+			if searchFunc(v) {
+				switch {
+				case f.A:
+					mp.ACheck(input, i, f)
+				case f.B:
+					mp.BCheck(input, i, f)
+				case f.C:
+					mp.CCheck(input, i, f)
+				}
+				for key := range mp.mp {
+					newSlc = append(newSlc, strconv.Itoa(key))
+				}
+				slices.Sort(newSlc)
+				return newSlc
+			}
 		}
 	}
 
-	for _, v := range input {
+	for i, v := range input {
+		if f.v {
+			if !searchFunc(v) {
+				newSlc = append(newSlc, v)
+				continue
+			}
+			continue
+		}
+		switch {
+		case f.A:
+			mp.ACheck(input, i, f)
+		case f.B:
+			mp.BCheck(input, i, f)
+		case f.C:
+			mp.CCheck(input, i, f)
+		}
 
+	}
+	keyslice := slices.Sorted(maps.Keys(mp.mp))
+	for _, val := range keyslice {
+		newSlc = append(newSlc, input[val])
+	}
+	return newSlc
+}
+
+func (a *ABCCheck) ACheck(slc []string, ind int, f flagset) {
+
+	for i := ind; i < min(len(slc), ind+f.N+1); i++ {
+		if _, ok := a.mp[i]; !ok {
+			a.mp[i] = struct{}{}
+		}
+	}
+}
+
+func (a *ABCCheck) BCheck(slc []string, ind int, f flagset) {
+	for i := max(0, ind-f.N); i <= ind; i++ {
+		if _, ok := a.mp[i]; !ok {
+			a.mp[i] = struct{}{}
+		}
+	}
+}
+
+func (a *ABCCheck) CCheck(slc []string, ind int, f flagset) {
+	for i := max(0, ind-f.N); i < min(len(slc), ind+f.N+1); i++ {
+		if _, ok := a.mp[i]; !ok {
+			a.mp[i] = struct{}{}
+		}
 	}
 }
